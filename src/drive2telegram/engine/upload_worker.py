@@ -11,6 +11,7 @@ from drive2telegram.backup.splitter import split_file
 from drive2telegram.backup.verifier import IntegrityVerifier
 from drive2telegram.core.config import AppConfig
 from drive2telegram.core.constants import TransferState, VerificationLevel
+from drive2telegram.core.logging import get_logger
 from drive2telegram.engine.concurrency import AdaptiveConcurrencyController
 from drive2telegram.engine.pipeline import ActiveFileStatus, PipelineControl, PipelineMetrics
 from drive2telegram.engine.rate_limiter import RateLimitCoordinator
@@ -22,6 +23,8 @@ from drive2telegram.telegram.client import ManagedTelegramClient
 from drive2telegram.telegram.fast_uploader import FastTelegramUploader
 from drive2telegram.telegram.uploader import build_backup_caption
 from drive2telegram.utils.formatting import format_bytes
+
+logger = get_logger("engine.upload_worker")
 
 
 class UploadWorker:
@@ -235,23 +238,31 @@ class UploadWorker:
                         self.rate_limiter.record_failure("telegram")
                         self.concurrency.record_error(is_rate_limit=is_rl)
                         self.metrics.retry_count += 1
-                        self.metrics.last_error = decision.error.details.problem
+                        err_reason = decision.error.details.reason
+                        err_text = (
+                            f"{decision.error.code}: {decision.error.details.problem} ({err_reason})"
+                            if err_reason
+                            else f"{decision.error.code}: {decision.error.details.problem}"
+                        )
+                        self.metrics.last_error = err_text
                         if not decision.should_retry:
+                            logger.error("Upload failed for '%s': %s", item_name, err_text)
                             await self.repo.update_file(
                                 file_id,
                                 transfer_status=TransferState.FAILED,
                                 retry_count=attempt,
-                                last_error=f"{decision.error.code}: {decision.error.details.problem}",
+                                last_error=err_text,
                             )
                             self.metrics.failed_files += 1
                             self.metrics.active_files.pop(file_id, None)
                             return False
                         attempt += 1
+                        logger.warning("Upload retry #%d for '%s': %s", attempt, item_name, err_text)
                         await self.repo.update_file(
                             file_id,
                             transfer_status=TransferState.RATE_LIMITED if is_rl else TransferState.RETRY_WAIT,
                             retry_count=attempt,
-                            last_error=f"{decision.error.code}: {decision.error.details.problem}",
+                            last_error=err_text,
                         )
                         if is_rl:
                             await self.rate_limiter.set_cooldown("telegram", decision.delay_seconds)

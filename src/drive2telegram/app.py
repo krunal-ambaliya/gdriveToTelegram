@@ -149,7 +149,11 @@ class Drive2TelegramApp:
 
     def get_drive_client(self) -> GoogleDriveClient:
         if self._drive_client is None:
-            self._drive_client = GoogleDriveClient(self.google_auth, self.config.network)
+            self._drive_client = GoogleDriveClient(
+                self.google_auth,
+                self.config.network,
+                acknowledge_abuse=self.config.transfer.acknowledge_abuse,
+            )
         return self._drive_client
 
     async def get_telegram_client(self) -> ManagedTelegramClient:
@@ -399,6 +403,19 @@ class Drive2TelegramApp:
                 f"{metrics.completed_files}/{metrics.total_files} completed, "
                 f"{metrics.failed_files} failed, {metrics.skipped_files} skipped."
             )
+            if metrics.failed_files > 0:
+                failed_rows = await self.transfer_repo.list_files(
+                    job_id=job_id,
+                    statuses=(TransferState.FAILED.value,),
+                )
+                err_table = Table(title="Failed Files", border_style="red")
+                err_table.add_column("File")
+                err_table.add_column("Error")
+                for row in failed_rows[:10]:
+                    err_table.add_row(str(row["original_filename"]), str(row["last_error"] or "Unknown error"))
+                console.print(err_table)
+                if len(failed_rows) > 10:
+                    console.print(f"[dim]... and {len(failed_rows) - 10} more. Run `d2t logs --errors` for details.[/dim]")
         return job_id
 
     async def run_interactive(self, console: Console) -> None:

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from drive2telegram.core.constants import TransferState
+from drive2telegram.core.logging import get_logger
 from drive2telegram.engine.concurrency import AdaptiveConcurrencyController
 from drive2telegram.engine.pipeline import ActiveFileStatus, PipelineControl, PipelineMetrics
 from drive2telegram.engine.rate_limiter import RateLimitCoordinator
@@ -15,6 +16,8 @@ from drive2telegram.engine.retry_manager import RetryManager
 from drive2telegram.google_drive.downloader import DownloadResult, GoogleDriveDownloader
 from drive2telegram.storage.repositories import TransferRepository
 from drive2telegram.storage.temp_manager import TempStorageManager
+
+logger = get_logger("engine.download_worker")
 
 
 class DownloadWorker:
@@ -140,24 +143,32 @@ class DownloadWorker:
                 self.rate_limiter.record_failure("google")
                 self.concurrency.record_error(is_rate_limit=is_rl)
                 self.metrics.retry_count += 1
-                self.metrics.last_error = decision.error.details.problem
+                err_reason = decision.error.details.reason
+                err_text = (
+                    f"{decision.error.code}: {decision.error.details.problem} ({err_reason})"
+                    if err_reason
+                    else f"{decision.error.code}: {decision.error.details.problem}"
+                )
+                self.metrics.last_error = err_text
                 if not decision.should_retry:
+                    logger.error("Download failed for '%s': %s", filename, err_text)
                     await self.temp_manager.cleanup_file(dest_path, key=file_id)
                     await self.repo.update_file(
                         file_id,
                         transfer_status=TransferState.FAILED,
                         retry_count=attempt,
-                        last_error=f"{decision.error.code}: {decision.error.details.problem}",
+                        last_error=err_text,
                     )
                     self.metrics.failed_files += 1
                     self.metrics.active_files.pop(file_id, None)
                     return None
                 attempt += 1
+                logger.warning("Download retry #%d for '%s': %s", attempt, filename, err_text)
                 await self.repo.update_file(
                     file_id,
                     transfer_status=TransferState.RATE_LIMITED if is_rl else TransferState.RETRY_WAIT,
                     retry_count=attempt,
-                    last_error=f"{decision.error.code}: {decision.error.details.problem}",
+                    last_error=err_text,
                 )
                 if is_rl:
                     await self.rate_limiter.set_cooldown("google", decision.delay_seconds)

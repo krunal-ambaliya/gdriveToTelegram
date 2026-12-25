@@ -47,10 +47,12 @@ class GoogleDriveClient:
         auth_manager: GoogleAuthManager,
         network_config: NetworkConfig | None = None,
         account_id: str | None = None,
+        acknowledge_abuse: bool = False,
     ) -> None:
         self.auth_manager = auth_manager
         self.network_config = network_config or NetworkConfig()
         self.account_id = account_id
+        self.acknowledge_abuse = acknowledge_abuse
         self._session: aiohttp.ClientSession | None = None
 
     async def __aenter__(self) -> GoogleDriveClient:
@@ -127,12 +129,19 @@ class GoogleDriveClient:
                 recovery="Transfer will automatically slow down and retry.",
             )
         if resp.status == 403:
+            if reason == "cannotDownloadAbusiveFile":
+                recovery = (
+                    "Google Drive flagged this file as suspicious/abusive. If you trust and own this file, "
+                    "set `acknowledge_abuse = true` under [transfer] in config.toml and retry."
+                )
+            else:
+                recovery = "Verify file ownership or sharing permissions."
             raise GooglePermissionError(
                 "Permission denied by Google Drive.",
                 code="D2T-2103",
                 reason=f"{reason}: {message}".strip(": "),
                 affected=affected,
-                recovery="Verify file ownership or sharing permissions.",
+                recovery=recovery,
             )
         if resp.status == 404:
             raise GoogleNotFoundError(
@@ -318,10 +327,15 @@ class GoogleDriveClient:
         else:
             url = f"{GDRIVE_API_BASE}/files/{file_id}"
             params = {"alt": "media", "supportsAllDrives": "true"}
+            if self.acknowledge_abuse:
+                params["acknowledgeAbuse"] = "true"
         try:
             resp = await session.get(url, params=params, headers=headers)
             if resp.status >= 400:
-                await self.raise_for_response(resp, affected=file_id)
+                try:
+                    await self.raise_for_response(resp, affected=file_id)
+                finally:
+                    resp.close()
             return resp
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise NetworkError(

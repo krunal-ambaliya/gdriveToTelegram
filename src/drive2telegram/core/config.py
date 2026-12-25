@@ -50,6 +50,7 @@ class TransferConfig(BaseModel):
     max_temp_storage_gb: float = Field(default=10.0, ge=0.5, le=10000.0)
     max_memory_buffer_mb: int = Field(default=128, ge=16, le=2048)
     experimental_streaming_mode: bool = False
+    acknowledge_abuse: bool = False
     duplicate_policy: Literal[
         "skip_verified",
         "upload_changed",
