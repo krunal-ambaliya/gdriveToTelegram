@@ -81,6 +81,8 @@ class NetworkConfig(BaseModel):
 
 class TelegramConfig(BaseModel):
     upload_as_document: bool = True
+    send_videos_as_media: bool = True
+    send_images_as_media: bool = False
     preserve_filename: bool = True
     auto_split_large_files: bool = True
     standard_upload_fallback: bool = True

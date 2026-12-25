@@ -21,7 +21,7 @@ from drive2telegram.storage.repositories import TransferRepository
 from drive2telegram.storage.temp_manager import TempStorageManager
 from drive2telegram.telegram.client import ManagedTelegramClient
 from drive2telegram.telegram.fast_uploader import FastTelegramUploader
-from drive2telegram.telegram.uploader import build_backup_caption
+from drive2telegram.telegram.uploader import build_backup_caption, should_upload_as_document
 from drive2telegram.utils.formatting import format_bytes
 
 logger = get_logger("engine.upload_worker")
@@ -172,13 +172,20 @@ class UploadWorker:
                     await self.repo.update_file(file_id, transfer_status=TransferState.UPLOADING)
                     self.metrics.uploading_count += 1
                     try:
+                        force_doc = should_upload_as_document(
+                            item_name,
+                            is_split=is_split,
+                            default_as_document=self.config.telegram.upload_as_document,
+                            send_videos_as_media=self.config.telegram.send_videos_as_media,
+                            send_images_as_media=self.config.telegram.send_images_as_media,
+                        )
                         res = await self.uploader.upload_file(
                             peer_id=peer_id,
                             file_path=item_path,
                             filename=item_name,
                             caption=caption,
                             topic_id=topic_id,
-                            force_document=self.config.telegram.upload_as_document,
+                            force_document=force_doc,
                             progress_cb=_progress,
                             parts_in_flight=self.concurrency.upload_parts_in_flight,
                             stop_event=self.control.stop_event,

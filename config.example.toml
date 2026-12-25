@@ -27,6 +27,9 @@ circuit_breaker_threshold = 5
 
 [telegram]
 upload_as_document = true
+send_videos_as_media = true
+# Warning: setting send_images_as_media = true lets Telegram recompress photos (not lossless full quality).
+send_images_as_media = false
 preserve_filename = true
 auto_split_large_files = true
 standard_upload_fallback = true
